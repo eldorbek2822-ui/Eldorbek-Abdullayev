@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Muxtasham Tkani</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    background: #f2f2f7;
+    min-height: 100vh;
+  }
+  .app { max-width: 480px; margin: 0 auto; background: #fff; min-height: 100vh; }
+  .nav-header {
+    padding: 14px 16px;
+    display: flex; align-items: center; gap: 8px;
+    border-bottom: 0.5px solid #e5e5ea;
+    background: rgba(255,255,255,0.95);
+    position: sticky; top: 0; z-index: 50;
+  }
+  .back-btn {
+    color: #007aff; font-size: 16px; background: none; border: none;
+    cursor: pointer; padding: 6px 0;
+  }
+  .back-btn::before { content: '‹'; font-size: 28px; line-height: 1; }
+  .nav-title { flex: 1; text-align: center; font-size: 16px; font-weight: 600; }
+  .nav-title .sub { font-size: 11px; color: #8e8e93; font-weight: 400; }
+  .cart-btn { background: none; border: none; color: #007aff; position: relative; padding: 6px; }
+  .cart-badge {
+    position: absolute; top: -2px; right: -2px;
+    background: #ff3b30; color: white;
+    border-radius: 10px; min-width: 18px; height: 18px;
+    font-size: 11px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center;
+    padding: 0 5px;
+  }
+  .content { background: #f2f2f7; padding-bottom: 100px; }
+  .search-bar { padding: 10px 16px; background: #fff; }
+  .search-input {
+    width: 100%; padding: 10px 14px 10px 36px;
+    background: #e5e5ea; border: none;
+    border-radius: 10px; font-size: 15px;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='11' cy='11' r='8'/><path d='M21 21l-4.35-4.35'/></svg>");
+    background-repeat: no-repeat; background-position: 11px center;
+  }
+  .hero {
+    margin: 12px 16px; border-radius: 16px; overflow: hidden;
+    background: linear-gradient(135deg, #1c1c1e 0%, #3a3a3c 100%);
+    padding: 24px 20px; color: white;
+  }
+  .hero-label { font-size: 11px; color: rgba(255,255,255,0.7); letter-spacing: 1.5px; text-transform: uppercase; margin-bottom: 6px; }
+  .hero h2 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+  .hero p { font-size: 13px; color: rgba(255,255,255,0.75); }
+  .hero-btn {
+    margin-top: 14px; background: white; color: #000;
+    padding: 9px 18px; border-radius: 20px;
+    font-size: 13px; font-weight: 600; border: none; cursor: pointer;
+  }
+  .section-title { font-size: 20px; font-weight: 700; padding: 16px 16px 10px; }
+  .section-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 16px 10px; }
+  .section-row h3 { font-size: 18px; font-weight: 700; }
+  .section-row a { font-size: 14px; color: #007aff; cursor: pointer; }
+  .fabric-list { padding: 0 16px 20px; }
+  .fabric-row {
+    background: #fff; border-radius: 14px; padding: 12px;
+    margin-bottom: 10px; display: flex; align-items: center; gap: 12px;
+    cursor: pointer;
+  }
+  .fabric-thumb {
+    width: 56px; height: 56px; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 26px; color: #8e8e93; flex-shrink: 0;
+  }
+  .fabric-info { flex: 1; }
+  .fabric-name { font-size: 16px; font-weight: 600; }
+  .fabric-count { font-size: 13px; color: #8e8e93; margin-top: 2px; }
+  .chevron { color: #c7c7cc; font-size: 20px; }
+  .screen { display: none; }
+  .screen.active { display: block; }
+  .breadcrumb { padding: 10px 16px; font-size: 12px; color: #8e8e93; background: #fff; border-bottom: 0.5px solid #e5e5ea; }
+  .breadcrumb .active { color: #000; font-weight: 500; }
+  .collections-grid { padding: 12px 16px 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .collection-card { background: #fff; border-radius: 14px; overflow: hidden; cursor: pointer; }
+  .collection-img { aspect-ratio: 1.2; display: flex; align-items: center; justify-content: center; font-size: 48px; color: #8e8e93; position: relative; }
+  .collection-info { padding: 10px 12px 12px; }
+  .collection-name { font-size: 14px; font-weight: 600; }
+  .collection-meta { font-size: 11px; color: #8e8e93; margin-top: 2px; }
+  .new-tag { position: absolute; top: 8px; left: 8px; background: #34c759; color: #fff; font-size: 10px; padding: 3px 7px; border-radius: 8px; font-weight: 600; }
+  .filter-bar { padding: 10px 16px; background: #fff; display: flex; gap: 8px; overflow-x: auto; }
+  .filter-chip { flex-shrink: 0; padding: 6px 12px; border-radius: 14px; background: #e5e5ea; border: none; font-size: 13px; cursor: pointer; }
+  .filter-chip.active { background: #000; color: #fff; }
+  .masonry { padding: 12px 16px 20px; columns: 2; column-gap: 10px; }
+  .masonry .design-card { break-inside: avoid; margin-bottom: 10px; background: #fff; border-radius: 14px; overflow: hidden; cursor: pointer; }
+  .design-img { width: 100%; display: flex; align-items: center; justify-content: center; position: relative; color: #8e8e93; }
+  .design-img.h-s { aspect-ratio: 1; font-size: 36px; }
+  .design-img.h-m { aspect-ratio: 0.8; font-size: 42px; }
+  .design-img.h-l { aspect-ratio: 0.65; font-size: 48px; }
+  .design-code { position: absolute; bottom: 6px; left: 6px; background: rgba(0,0,0,0.65); color: #fff; font-size: 9px; padding: 3px 6px; border-radius: 5px; font-weight: 600; }
+  .design-status-dot { position: absolute; top: 8px; left: 8px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.95); }
+  .design-status-dot.in-stock { background: #34c759; }
+  .design-status-dot.low-stock { background: #ff9500; }
+  .design-status-dot.out { background: #ff3b30; }
+  .design-top-badge { position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,0.75); color: #fff; font-size: 9px; padding: 3px 6px; border-radius: 5px; font-weight: 600; }
+  .design-top-badge.new { background: #34c759; }
+  .design-top-badge.sale { background: #ff3b30; }
+  .design-info { padding: 8px 10px 10px; }
+  .design-price { font-size: 13px; font-weight: 700; }
+  .design-unit { font-size: 10px; color: #8e8e93; font-weight: 400; }
+  .product-detail-img { width: 100%; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; font-size: 120px; color: #8e8e93; }
+  .product-detail-info { padding: 20px 16px; background: #fff; }
+  .product-detail-code { font-size: 12px; color: #8e8e93; letter-spacing: 1px; text-transform: uppercase; font-weight: 600; margin-bottom: 6px; }
+  .product-detail-name { font-size: 24px; font-weight: 700; margin-bottom: 4px; }
+  .product-detail-sub { font-size: 14px; color: #8e8e93; margin-bottom: 16px; }
+  .product-detail-price { font-size: 26px; font-weight: 700; margin-bottom: 0; }
+  .product-detail-price small { font-size: 14px; color: #8e8e93; font-weight: 400; }
+  .specs { background: #f2f2f7; border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+  .spec-row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 14px; }
+  .spec-label { color: #8e8e93; }
+  .spec-value { font-weight: 500; }
+  .qty-chip { flex-shrink: 0; padding: 6px 12px; border-radius: 14px; background: #e5e5ea; border: none; font-size: 13px; cursor: pointer; }
+  .buy-section { padding: 14px 16px; background: #fff; border-top: 0.5px solid #e5e5ea; }
+  .buy-btn { width: 100%; background: #000; color: #fff; border: none; padding: 14px; border-radius: 12px; font-size: 15px; font-weight: 600; cursor: pointer; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="nav-header">
+    <button class="back-btn" id="backBtn" onclick="goBack()" style="display:none">Orqaga</button>
+    <div class="nav-title" id="navTitle">Muxtasham Tkani<div class="sub">Premium Fabrics Store</div></div>
+    <button class="cart-btn" onclick="toggleCart()">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+      <span class="cart-badge" id="cartCount" style="display:none">0</span>
+    </button>
+  </div>
+  <div class="content">
+    <div class="screen active" id="screen1">
+      <div class="search-bar"><input type="text" class="search-input" placeholder="Mato yoki kod qidirish..."></div>
+      <div class="hero">
+        <div class="hero-label">Bahor 2026</div>
+        <h2>Yangi kolleksiya</h2>
+        <p>Dubai Shtapel Print va Fransuz Gipyuri</p>
+        <button class="hero-btn">Ko'rish →</button>
+      </div>
+      <div class="section-title">Mato turlari</div>
+      <div class="fabric-list" id="fabricList"></div>
+    </div>
+    <div class="screen" id="screen2">
+      <div class="breadcrumb"><span id="bc2-1">Dubai Shtapel</span></div>
+      <div class="section-title" id="fabricTitle">Dubai Shtapel</div>
+      <div class="collections-grid" id="collectionsGrid"></div>
+    </div>
+    <div class="screen" id="screen3">
+      <div class="breadcrumb" id="bc3"></div>
+      <div class="filter-bar">
+        <button class="filter-chip active">Barchasi</button>
+        <button class="filter-chip">Gulli</button>
+        <button class="filter-chip">Geometrik</button>
+        <button class="filter-chip">Abstrakt</button>
+      </div>
+      <div class="masonry" id="designsGrid"></div>
+    </div>
+    <div class="screen" id="screen4">
+      <div class="product-detail-img" id="detailImg" style="background:#fef3c7">◐</div>
+      <div class="product-detail-info">
+        <div class="product-detail-code" id="detailCode">DS-PR26-047</div>
+        <div class="product-detail-name" id="detailName">Dubai Shtapel</div>
+        <div class="product-detail-sub" id="detailSub">Print 2026 • Dizayn #047</div>
+        <div class="product-detail-price">60,000 <small>so'm/metr</small></div>
+        <div class="specs" style="margin-top:16px;">
+          <div class="spec-row"><span class="spec-label">Mamlakat</span><span class="spec-value">BAA</span></div>
+          <div class="spec-row"><span class="spec-label">Eni</span><span class="spec-value">1.45 m</span></div>
+          <div class="spec-row"><span class="spec-label">Tarkibi</span><span class="spec-value">100% Viskoza</span></div>
+          <div class="spec-row"><span class="spec-label">Omborda</span><span class="spec-value" style="color:#34c759">45 metr</span></div>
+        </div>
+      </div>
+      <div class="buy-section">
+        <div style="display:flex;gap:6px;overflow-x:auto;margin-bottom:10px;">
+          <button class="qty-chip" onclick="setQty(1)">1m</button>
+          <button class="qty-chip" onclick="setQty(2)">2m</button>
+          <button class="qty-chip" onclick="setQty(3)">3m</button>
+          <button class="qty-chip" onclick="setQty(5)">5m</button>
+          <button class="qty-chip" onclick="setQty(10)">10m</button>
+        </div>
+        <input type="number" id="qtyInput" value="3" step="0.1" min="0.1" style="width:100%;padding:10px;border:1px solid #e5e5ea;border-radius:10px;font-size:16px;text-align:center;">
+        <button class="buy-btn" onclick="addToCart()">Savatga qo'shish</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+if (window.Telegram && window.Telegram.WebApp) { window.Telegram.WebApp.ready(); window.Telegram.WebApp.expand(); }
+const fabrics = [
+  { id:'ds', name:"Dubai Shtapel", count:"186 ta dizayn", emoji:"◐", bg:"#fef3c7" },
+  { id:'gp', name:"Fransuz Gipyur", count:"42 ta dizayn", emoji:"◈", bg:"#fce7f3" },
+  { id:'ln', name:"Tabiiy Lyon", count:"68 ta dizayn", emoji:"◓", bg:"#dbeafe" },
+  { id:'ta', name:"Turk Atlasi", count:"95 ta dizayn", emoji:"◒", bg:"#fee2e2" },
+  { id:'sh', name:"Ipak Shifon", count:"54 ta dizayn", emoji:"◑", bg:"#e0e7ff" },
+];
+const collections = { ds: [
+  { id:'pr26', name:"Print 2026", count:"100+ dizayn", emoji:"◐", bg:"#fef3c7", isNew:true },
+  { id:'od', name:"Odnoton", count:"42 rang", emoji:"●", bg:"#f5f5f4" },
+  { id:'gul', name:"Gulli", count:"68 dizayn", emoji:"❀", bg:"#fce7f3" },
+]};
+const designs = { 'ds-pr26': [
+  { code:"DS-PR26-001", price:60000, bg:"#fce7f3", emoji:"◐", h:"m", stock:"in-stock", badge:"new" },
+  { code:"DS-PR26-002", price:60000, bg:"#dbeafe", emoji:"◑", h:"s", stock:"in-stock" },
+  { code:"DS-PR26-003", price:60000, bg:"#fee2e2", emoji:"◒", h:"l", stock:"low-stock" },
+  { code:"DS-PR26-004", price:60000, bg:"#f0fdf4", emoji:"◓", h:"s", stock:"in-stock" },
+  { code:"DS-PR26-005", price:55000, bg:"#fef3c7", emoji:"◔", h:"m", stock:"in-stock", badge:"sale" },
+  { code:"DS-PR26-006", price:60000, bg:"#e0e7ff", emoji:"◕", h:"l", stock:"in-stock" },
+]};
+let navStack = ['screen1'], currentFabric = null, currentCollection = null, cart = [], detailQty = 3;
+function showScreen(id) { document.querySelectorAll('.screen').forEach(s => s.classList.remove('active')); document.getElementById(id).classList.add('active'); document.getElementById('backBtn').style.display = id === 'screen1' ? 'none' : 'inline-block'; window.scrollTo(0,0); }
+function goBack() { if (navStack.length > 1) { navStack.pop(); showScreen(navStack[navStack.length - 1]); } }
+function renderFabrics() {
+  document.getElementById('fabricList').innerHTML = fabrics.map(f => `
+    <div class="fabric-row" onclick="openFabric('${f.id}')">
+      <div class="fabric-thumb" style="background:${f.bg}">${f.emoji}</div>
+      <div class="fabric-info"><div class="fabric-name">${f.name}</div><div class="fabric-count">${f.count}</div></div>
+      <span class="chevron">›</span>
+    </div>`).join('');
+}
+function openFabric(id) {
+  currentFabric = fabrics.find(f => f.id === id);
+  const cols = collections[id] || [{ id:'default', name:'Barcha dizaynlar', count:currentFabric.count, emoji:currentFabric.emoji, bg:currentFabric.bg }];
+  document.getElementById('fabricTitle').textContent = currentFabric.name;
+  document.getElementById('collectionsGrid').innerHTML = cols.map(c => `
+    <div class="collection-card" onclick="openCollection('${id}', '${c.id}')">
+      <div class="collection-img" style="background:${c.bg}">${c.isNew ? '<div class="new-tag">NEW</div>' : ''}${c.emoji}</div>
+      <div class="collection-info"><div class="collection-name">${c.name}</div><div class="collection-meta">${c.count}</div></div>
+    </div>`).join('');
+  navStack.push('screen2'); showScreen('screen2');
+}
+function openCollection(fabricId, colId) {
+  const col = (collections[fabricId] || []).find(c => c.id === colId) || collections.ds[0];
+  currentCollection = col;
+  const items = designs[fabricId + '-' + colId] || designs['ds-pr26'];
+  document.getElementById('bc3').innerHTML = `<span>${currentFabric.name}</span> › <span class="active">${col.name}</span>`;
+  document.getElementById('designsGrid').innerHTML = items.map(d => `
+    <div class="design-card" onclick='openDesign(${JSON.stringify(d)})'>
+      <div class="design-img h-${d.h || 'm'}" style="background:${d.bg}">
+        <div class="design-status-dot ${d.stock}"></div>
+        ${d.badge === 'new' ? '<div class="design-top-badge new">NEW</div>' : ''}
+        ${d.badge === 'sale' ? '<div class="design-top-badge sale">-15%</div>' : ''}
+        ${d.emoji}<div class="design-code">${d.code}</div>
+      </div>
+      <div class="design-info"><div class="design-price">${(d.price/1000).toFixed(0)}K <span class="design-unit">so'm/m</span></div></div>
+    </div>`).join('');
+  navStack.push('screen3'); showScreen('screen3');
+}
+function openDesign(d) {
+  document.getElementById('detailImg').style.background = d.bg;
+  document.getElementById('detailImg').textContent = d.emoji;
+  document.getElementById('detailCode').textContent = d.code;
+  document.getElementById('detailName').textContent = currentFabric.name;
+  document.getElementById('detailSub').textContent = currentCollection.name + ' • ' + d.code.split('-').pop();
+  window.currentDesign = { ...d, fabric: currentFabric.name, collection: currentCollection.name };
+  navStack.push('screen4'); showScreen('screen4');
+}
+function setQty(v) { detailQty = v; document.getElementById('qtyInput').value = v; }
+function addToCart() {
+  detailQty = parseFloat(document.getElementById('qtyInput').value) || 1;
+  cart.push({ ...window.currentDesign, qty: detailQty });
+  const badge = document.getElementById('cartCount');
+  const total = cart.reduce((s,i) => s + i.qty, 0);
+  badge.textContent = total; badge.style.display = total > 0 ? 'flex' : 'none';
+  alert("Savatga qo'shildi: " + window.currentDesign.code + " — " + detailQty + " metr");
+}
+function toggleCart() {
+  if (!cart.length) { alert("Savat bo'sh"); return; }
+  let total = 0, msg = "Sizning savatingiz:\n\n";
+  cart.forEach(i => { total += i.price * i.qty; msg += `• ${i.code}: ${i.qty}m × ${i.price.toLocaleString()} = ${(i.price*i.qty).toLocaleString()} so'm\n`; });
+  msg += `\nJami: ${total.toLocaleString()} so'm`;
+  alert(msg);
+}
+renderFabrics();
+</script>
+</body>
+</html>
