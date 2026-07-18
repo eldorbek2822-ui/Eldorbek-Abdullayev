@@ -397,3 +397,63 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_expenses_idempotency_key
 - **Telegram intake webhook** — anonim, lekin `X-Telegram-Bot-Api-Secret-Token` timing-safe solishtiriladi; og'ir ish `setImmediate` bilan (Telegram timeout qilmaydi); token yo'q bo'lsa jimgina 200.
 - **Xodim yaratish/tahrirlash** — faqat direktor; `workerId` hech qachon klientdan olinmaydi (rasxodda ham `auth.workerId`); PIN doim `hashPin` bilan xeshlanadi, javoblardan `stripPin` bilan olib tashlanadi.
 - **Oylik hisobi** — ikki jarima tizimi (eski kunlik + smena) bir vaqtda qo'llanmaydi (`penaltyMode`), kech kelish ikki marta jarima qilinmaydi; bugungi/kelajak kunlari jarimaga kirmaydi.
+
+---
+
+# Uchinchi bosqich — yuk (landed-cost), inventar operatsiyalari
+
+Auditning uchinchi bo'limi: `shared/landed-cost.ts`, `shared/wac.ts`, `server/routes/shipments.ts` (yuk yopish — eng murakkab moliyaviy yozuv), `server/routes/inventory-ops.ts` (qaytarish/ko'chirish/xarid).
+
+---
+
+## 15-topilma (O'RTA): Qaytarish / ko'chirish / xarid idempotency'siz — qisman qaytarishning tarmoq qayta urinishi ikki marta pul qaytaradi
+
+**Fayl:** `server/routes/inventory-ops.ts` (`POST /api/returns`, `POST /api/transfers`, `POST /api/purchases`)
+
+**Muammo:** Savdo (`/api/sales`) va kassa (transfer/collect/exchange) idempotency kaliti bilan himoyalangan, lekin bu uch endpoint har chaqiruvda **yangi `record.id` yaratadi**. Qaytarishdagi kassa harakati `dedupeKey: return:${record.id}:${method}` — yangi id'ga bog'langani uchun **hech qanday himoya bermaydi**.
+
+**Aniq stsenariy (qaytarish):** sotuvchi 10 metrdan **3 metrni** qaytaradi, javob yo'qoladi, klient qayta yuboradi →
+
+- ikkita `returns` yozuvi (jami 6m qaytarildi),
+- ikki marta jismoniy restock (+6m omborga),
+- ikki marta mijoz qarzi kamayadi (yoki ikki marta naqd kassadan chiqadi).
+
+Kümülativ tekshiruvlar (`alreadyReturnedQty`, `refundUZS` vs `itemTotal`) faqat **to'liq** qaytarishni ushlaydi (6m > sotilgan 10m emas, shuning uchun o'tib ketadi). Ko'chirishda ikki marta stock siljiydi; xaridda ikki marta stock + WAC buziladi.
+
+**Tuzatish:** uch jadvalning har biriga nullable-unique `idempotency_key` qo'shing, klient (React Query mutation) barqaror kalit yuborsin (`useMemo`/`useState` bilan, savdodagi kabi), `onConflictDoNothing` bilan qaytadan urinish dublikat yaratmasin.
+
+```sql
+ALTER TABLE returns    ADD COLUMN IF NOT EXISTS idempotency_key text;
+ALTER TABLE transfers  ADD COLUMN IF NOT EXISTS idempotency_key text;
+ALTER TABLE purchases  ADD COLUMN IF NOT EXISTS idempotency_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_returns_idem   ON returns   (idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transfers_idem ON transfers (idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_purchases_idem ON purchases (idempotency_key) WHERE idempotency_key IS NOT NULL;
+```
+
+```ts
+// insert values ga idempotencyKey qo'shing + .onConflictDoNothing({ target: ...idempotencyKey })
+// natija bo'sh bo'lsa (takror) — mavjud yozuvni qaytaring, 200. Klientda: sales-v2 dagi
+// `idempotencyKey: ${Date.now()}-${crypto.randomUUID()}` naqshini ishlating.
+```
+
+> Ustuvorlik: qaytarish eng muhim (pul chiqadi), keyin xarid (WAC buziladi), keyin ko'chirish (faqat ichki stock).
+
+---
+
+## 16. Yuk (shipment) va kassa ledger — dizayn izohi (defekt emas, aniqlik uchun)
+
+**Kuzatuv:** `POST /api/shipments/:id/close` va `POST /api/purchases` xarid yozuvi va ombor qoldig'ini yaratadi, mahsulot tannarxini (WAC) yangilaydi va yetkazib beruvchi jamini oshiradi — lekin **kassa ledger'iga (`cash_movements`) hech narsa yozmaydi**. Rasxod, oylik va savdo esa ledger'ga yozadi.
+
+**Baho — bu to'g'ri:** tovar qabul qilish (goods receipt) pul chiqishi emas; yetkazib beruvchiga to'lov alohida oqim (`purchase_orders` / `purchase_order_payments`) orqali kuzatiladi. Ya'ni ombor qiymati (WAC) va kassa oqimi ataylab ajratilgan — bu to'g'ri buxgalteriya. Faqat shuni ta'kidlash kerak: **Kassa sahifasidagi "chiqim" xalqaro yuk tannarxini o'z ichiga olmaydi** — u yetkazib beruvchiga haqiqiy to'lov qilinganda ko'rinadi. Hujjatga (ARCHITECTURE.md, INTEGRATION.md) shu farqni bir jumla bilan qo'shish foydali, aks holda direktor "nega bu oyda katta yuk keldi-yu, kassada chiqim yo'q?" deb adashishi mumkin.
+
+---
+
+## 17. Uchinchi bosqichda tasdiqlangan kuchli tomonlar
+
+- **Yuk yopish (`POST /:id/close`)** — namunali atomiklik: `shipments` qatori `FOR UPDATE` bilan qulflanadi, status `draft` ekani qayta tekshiriladi (poyga yo'q), har satr mahsuloti mavjudligi tasdiqlanadi (soxta ID → xato), **WAC har satr uchun `products` qatorini `FOR UPDATE` bilan o'qib** hisoblanadi (bir mahsulot bir necha satrda kelsa ketma-ket zanjir to'g'ri chiqadi), `inventory_balances` `ON CONFLICT` bilan atomik oshadi (birinchi-balans poygasi yo'q), landed narx lokatsiyalarga metr nisbatida bo'linadi va **oxirgi lokatsiya yaxlitlash farqini yutadi** (jami = landed).
+- **Real vs billed metr** — `qty_meters` (hisob-faktura) va `received_meters` (real rulonlar) qat'iy ajratilgan; landed/metr **real** metrga bo'linadi (faqat real metr sotiladi); real metr ≤ 0 bo'lsa aniq xato bilan to'xtaydi (jimgina 0 emas).
+- **Landed-cost taqsimlash (`shared/landed-cost.ts`)** — overhead uch asosda (qiymat/vazn/metr) taqsimlanadi, aqlli fallback zanjiri (vazn yo'q → qiymat → metr → teng ulush), qo'lda tan narxli satrlar overhead'dan chetda (yagona manba — invoys), `safeDiv` bilan 0'ga bo'linish yo'q, ogohlantirishlar qaytariladi.
+- **WAC (`shared/wac.ts`)** — eski qoldiq/tannarx ≤ 0 bo'lsa to'g'ridan-to'g'ri kelgan narx; 2 kasrgacha yaxlitlash; alohida test fayli (`wac.test.ts`) chegara holatlarni qamraydi.
+- **Qaytarish (`POST /api/returns`)** — savdo qatori `FOR UPDATE`, qaytarilgan metr **va** pul kümülativ tekshiriladi (sotilgandan oshmaydi), "Qarzdan ayirildi" ochiq qarzdan oshmaydi, cash-basis kirim buzilmaydi (fantom foyda/zarar yo'q) — mantiq alohida test qilinadigan `computeReturnSaleAdjustment` pure funksiyada.
+- **Qoralama himoyasi** — yuk faqat `draft` holatida tahrirlanadi/o'chiriladi; yopilgan yuk o'zgarmas (immutable); shartli DELETE (`status='draft'` bilan) poyga-xavfsiz.
