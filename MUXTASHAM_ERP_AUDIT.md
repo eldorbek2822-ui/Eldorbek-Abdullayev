@@ -304,6 +304,96 @@ photoDataUrl: product.photoUrl ? null : product.photoDataUrl,
 ## Tavsiya etilgan qo'llash tartibi
 
 1. **1- va 2-topilmalar** — darhol (5 daqiqalik o'zgarishlar, ta'siri katta).
-2. **3-topilma** — keyingi ish sessiyasida (sxema + route + klient, ~30 daqiqa).
-3. **4–9** — navbatdagi tozalash pass'ida.
+2. **3- va 12-topilmalar** — keyingi ish sessiyasida (sxema + route + klient, ~30 daqiqa).
+3. **4–9, 13** — navbatdagi tozalash pass'ida.
 4. **10** — hujjatlarni yangilash (INTEGRATION.md tashqi integratorlar uchun manba, noto'g'ri endpoint nomi ularni adashtiradi).
+
+---
+
+# Ikkinchi bosqich — qo'shimcha modullar (xodimlar, oylik, rasxod, MCP OAuth, Telegram)
+
+Auditning ikkinchi bo'limi: `server/routes/workers.ts`, `server/salary-service.ts`, `server/routes/salary.ts`, `server/routes/expenses.ts`, `server/mcp-oauth.ts`, `server/mcp-server.ts`, `server/routes/telegram-intake.ts`, `server/routes.ts` (auth middleware + seed). Bu modullar ham yuqori sifatli — quyida qolgan haqiqiy topilmalar.
+
+---
+
+## 12-topilma (MUHIM): OAuth "Ruxsat berish" PIN formasi asosiy login bloklashidan chetda — ikkinchi, kuchsizroq brute-force yuzasi
+
+**Fayl:** `server/mcp-oauth.ts` (`authorizePost` + `authorizePostLimiter`)
+
+**Muammo:** `POST /oauth/authorize` direktorning login + PIN'ini tekshiradi (Claude AI ulanishini tasdiqlash uchun). Lekin bu yo'l:
+
+- faqat `authorizePostLimiter` bilan himoyalangan: **20 muvaffaqiyatsiz urinish/daqiqa/IP** (`skipSuccessfulRequests: true`);
+- `server/auth.ts`dagi asosiy login bloklashiga (`loginAttempts` — **5 urinish / 15 daqiqa**, so'ng 15 daqiqa blok) **umuman ulanmagan**.
+
+Natijada direktor PIN'ini `/api/workers/auth` orqali sekin (5/15daq) emas, `/oauth/authorize` orqali **ancha tez** — 20/daqiqa ≈ 1200/soat tanlash mumkin. PIN 6 raqamli (10⁶) bo'lgani uchun bu asosiy login himoyasini aylanib o'tadigan zaif nuqta. Direktor login nomlari esa oldindan taxmin qilinadi (`admin`, seed'dagi ismlar).
+
+**Tuzatish:** OAuth PIN tekshiruvini ham asosiy `loginAttempts` mexanizmiga ulang — bitta umumiy hisoblagich ikkala yuzani ham qamrab olsin. `auth.ts`da yordamchi eksport qiling:
+
+```ts
+// auth.ts
+export function checkLoginLock(ip: string): number {
+  const a = loginAttempts.get(ip);
+  if (a && a.lockedUntil > Date.now()) return Math.ceil((a.lockedUntil - Date.now()) / 1000);
+  return 0;
+}
+export function recordLoginFailure(ip: string): void {
+  const curr = loginAttempts.get(ip) || { count: 0, lockedUntil: 0 };
+  curr.count++;
+  if (curr.count >= MAX_LOGIN_ATTEMPTS) { curr.lockedUntil = Date.now() + LOCK_DURATION; curr.count = 0; }
+  loginAttempts.set(ip, curr);
+}
+export function clearLoginAttempts(ip: string): void { loginAttempts.delete(ip); }
+```
+
+`mcp-oauth.ts` `authorizePost` boshida:
+
+```ts
+const ip = (req.ip || req.socket?.remoteAddress || "unknown").toString();
+const waitSec = checkLoginLock(ip);
+if (waitSec > 0) {
+  return res.status(429).type("html").send(renderAuthorizePage({
+    params, clientName: v.clientName, error: `Juda ko'p urinish. ${waitSec} soniya kuting.`,
+  }));
+}
+```
+
+va PIN xato bo'lganda `recordLoginFailure(ip)`, muvaffaqiyatda `clearLoginAttempts(ip)`. Shunda ikkala yo'l bitta qat'iy limitni bo'lishadi.
+
+---
+
+## 13-topilma (O'RTA, 3-topilmaning davomi): Rasxod yaratishda idempotency yo'q — oylik esa to'g'ri himoyalangan
+
+**Fayl:** `server/routes/expenses.ts` (`POST /api/expenses`)
+
+**Muammo va taqqoslash:** Bu ikki pul-yozuvi oqimining farqi diqqatga sazovor:
+
+- **Oylik** (`POST /api/salary/payments`) — `uniq_salary_worker_period` unique cheklovi bilan himoyalangan; qayta urinish `23505` beradi va kod uni `409` ("allaqachon mavjud") deb ushlaydi. **Dublikat bo'lmaydi.** ✅
+- **Rasxod** (`POST /api/expenses`) — har chaqiruvda yangi `row.id` yaratiladi, `dedupeKey: expense:${row.id}` esa shu yangi id'ga bog'langan. Demak tarmoq qayta urinsa **ikkita rasxod + ikkita kassa 'out'** yoziladi. ❌
+
+Bu 3-topilmaning aniq isboti (kassa qo'lda kirim/chiqim ham xuddi shunday). Yechim — mijoz `Idempotency-Key` yuborsin va rasxodga nullable-unique `idempotency_key` ustuni qo'shilib `onConflictDoNothing` ishlatilsin, yoki kamida `POST /api/cash/movements` uchun 3-topilmadagi `dedupeKey` yechimi qo'llansin.
+
+**Namuna (rasxod uchun):**
+
+```sql
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS idempotency_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_expenses_idempotency_key
+  ON expenses (idempotency_key) WHERE idempotency_key IS NOT NULL;
+```
+
+```ts
+// createExpensePayloadSchema ga: idempotencyKey: z.string().trim().min(8).max(80).optional()
+// insert values ga: idempotencyKey: v.idempotencyKey ?? null
+// insert ga: .onConflictDoNothing({ target: schemaImport.expenses.idempotencyKey })
+// natija bo'sh bo'lsa (takror) — mavjud rasxodni qaytaring, 200.
+```
+
+---
+
+## 14. Ikkinchi bosqichda tasdiqlangan kuchli tomonlar
+
+- **MCP OAuth 2.0** (`mcp-oauth.ts`) — namunali: PKCE **S256 majburiy** (plain rad etiladi), bir martalik kod (`DELETE ... RETURNING` atomik), `redirect_uri` **aniq** mos kelishi (timing-safe), `state` majburiy (CSRF), token har ishlatilganda worker'ning **faol + direktor** ekanini qayta tekshiradi, bekor qilish mavjud. Umumiy `MCP_TOKEN` faqat kod/fayl vositalarini ochadi; biznes ma'lumotlari (savdo/mijoz/qarz/moliya) faqat direktor OAuth tokeni orqali — to'g'ri ajratilgan (`mcp-server.ts` `businessTools`).
+- **Rasxod/oylik bekor qilish** — kassa ledger qatorlari **hech qachon o'chirilmaydi**; teskari ("kompensatsion") harakat yoziladi, `dedupeKey` bilan idempotent, hammasi bitta tranzaksiyada — pul va yozuv hech qachon ajralmaydi.
+- **Rasxod tahriri** — `FOR UPDATE` qulf + farqni DB'dagi joriy qiymatdan hisoblash → bir xil PATCH takrori diff=0 bo'lib no-op; tizim kategoriyalariga (`_kredit`/`_gap`/`_zakot`/`_salary`) qo'lda o'tkazish bloklangan; avtomatik (to'lovdan yaratilgan) rasxodni to'g'ridan-to'g'ri tahrirlash/o'chirish taqiqlangan.
+- **Telegram intake webhook** — anonim, lekin `X-Telegram-Bot-Api-Secret-Token` timing-safe solishtiriladi; og'ir ish `setImmediate` bilan (Telegram timeout qilmaydi); token yo'q bo'lsa jimgina 200.
+- **Xodim yaratish/tahrirlash** — faqat direktor; `workerId` hech qachon klientdan olinmaydi (rasxodda ham `auth.workerId`); PIN doim `hashPin` bilan xeshlanadi, javoblardan `stripPin` bilan olib tashlanadi.
+- **Oylik hisobi** — ikki jarima tizimi (eski kunlik + smena) bir vaqtda qo'llanmaydi (`penaltyMode`), kech kelish ikki marta jarima qilinmaydi; bugungi/kelajak kunlari jarimaga kirmaydi.
