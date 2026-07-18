@@ -457,3 +457,54 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_purchases_idem ON purchases (idempotency_k
 - **WAC (`shared/wac.ts`)** — eski qoldiq/tannarx ≤ 0 bo'lsa to'g'ridan-to'g'ri kelgan narx; 2 kasrgacha yaxlitlash; alohida test fayli (`wac.test.ts`) chegara holatlarni qamraydi.
 - **Qaytarish (`POST /api/returns`)** — savdo qatori `FOR UPDATE`, qaytarilgan metr **va** pul kümülativ tekshiriladi (sotilgandan oshmaydi), "Qarzdan ayirildi" ochiq qarzdan oshmaydi, cash-basis kirim buzilmaydi (fantom foyda/zarar yo'q) — mantiq alohida test qilinadigan `computeReturnSaleAdjustment` pure funksiyada.
 - **Qoralama himoyasi** — yuk faqat `draft` holatida tahrirlanadi/o'chiriladi; yopilgan yuk o'zgarmas (immutable); shartli DELETE (`status='draft'` bilan) poyga-xavfsiz.
+
+---
+
+# To'rtinchi bosqich — AI xizmatlari, anomaliya, kredit/gap/zakot
+
+Auditning to'rtinchi bo'limi: `server/ai-assistant-tools.ts`, `server/routes/ai.ts` (chat/ovoz/haftalik hisobot), `server/anomaly-detection-service.ts`, `server/routes/loans-gap-zakat.ts` (kredit/gap/zakot — real pul).
+
+---
+
+## 18-topilma (O'RTA, idempotency mavzusining yakuni): Kredit va zakot to'lov YARATISH idempotency'siz — gap-round esa to'g'ri himoyalangan
+
+**Fayl:** `server/routes/loans-gap-zakat.ts`
+
+**Muammo va ichki taqqoslash (bir faylning ichida uch xil naqsh):**
+
+| Endpoint | Idempotent? | Nega |
+|---|---|---|
+| `PATCH /api/gap-rounds/:id` (paid=true) | ✅ **Ha** | `if (req.body.paid === true && !round.paidAt)` — `paidAt` guard: qayta urinish allaqachon to'langan raundni ko'rib o'tkazib yuboradi |
+| `POST /api/loans/:id/payments` | ❌ Yo'q | har chaqiruvda yangi `loan_payments` + `expenses` + kassa 'out'; tarmoq qayta urinishida **ikki marta** to'lov |
+| `POST /api/zakat/:year/payments` | ❌ Yo'q | xuddi shunday — ikki marta `zakat_payments` + xarajat + kassa chiqim |
+
+Ta'sir: kredit yoki zakot to'lovi tarmoq uzilishida qayta yuborilsa — **ikki marta pul kassadan chiqadi** va P&L'da ikki marta xarajat. Kredit avtomatik yopilishi `SUM`dan hisoblangani uchun status to'g'ri qoladi, lekin **pul oqimi va foyda hisoboti buziladi**.
+
+**Yechim — gap-round naqshini takrorlash:** kredit/zakot to'lov yaratishda ham server tomondan tabiiy guard yoki `idempotency_key` ishlating. Eng sodda variant — 15/13-topilmadagi umumiy yechim (nullable-unique `idempotency_key` + `onConflictDoNothing`) bu ikki endpoint uchun ham. Bu 13 (rasxod), 15 (qaytarish/ko'chirish/xarid) va 18 (kredit/zakot) topilmalarini bitta umumiy naqsh bilan yopadi.
+
+> **Muhim xulosa:** idempotency bo'shliqlari **tizimli** — kod bazasida ikki toifa bor: (a) idempotency **bor** — savdo (`idempotency_key` unique), kassa transfer/collect/exchange (`dedupe_key`), oylik (unique worker+period), gap-round (`paidAt` guard), haftalik AI hisobot (hafta bo'yicha kesh); (b) idempotency **yo'q** — kassa qo'lda kirim, rasxod, qaytarish/ko'chirish/xarid, kredit/zakot to'lov. Barcha "yo'q" holatlar bitta umumiy `idempotency_key` naqshi bilan yopiladi.
+
+---
+
+## 19. To'rtinchi bosqichda tasdiqlangan kuchli tomonlar
+
+- **AI xarajat nazorati (`ai.ts`)** — barcha AI endpointlari **faqat direktor** + `aiWorkerRateLimit`; `/api/ask-ai` qo'shimcha per-direktor limit (10/daqiqa); haftalik hisobot **idempotent** (shu hafta uchun mavjud bo'lsa OpenAI'ga bormasdan keshdan qaytaradi, `force` bilan majburlanadi — behuda to'lov yo'q); TTS SHA-256 kesh (LRU, 30 element, 30 daqiqa); STT hajm (25 MB) **va** davomiylik (60s server tomonda) chegaralari — non-browser klient aylanib o'tolmaydi.
+- **AI biznes vositalari (`ai-assistant-tools.ts`)** — faqat o'qish; barcha limit `clampLimit` (max 50); `ilike` parametr bilan bog'langan (SQL injection yo'q); har vosita `try/catch` bilan xatoni ushlaydi; sana `safeDate` bilan validatsiya qilinadi.
+- **Anomaliya skoreri (`anomaly-detection-service.ts`)** — savdodan keyin fonda (`setImmediate`, savdoni bloklamaydi); **idempotent qayta baholash** (ochiq anomaliyalarni o'chiradi, `reviewed` qatorlarni saqlaydi); `location_switch_burst` xodim × kun bo'yicha bir marta; har qoida `try/catch` — bittasi xato bersa qolganlari davom etadi; skor `0.99` ga clamp qilinadi.
+- **Kredit/gap/zakot to'lovlari** — hammasi tranzaksiya ichida: xarajat + to'lov yozuvi + kassa 'out' atomik; tannarx/summa tahriri `FOR UPDATE` bilan qulflangan xarajatdan diff hisoblab kompensatsiya qiladi (ledger va P&L ajralmaydi); bekor qilishda teskari 'in' (ledger qatori o'chirilmaydi); to'lovi bor kredit/gap **o'chirilmaydi** (409, avval to'lovni o'chirish kerak); status har doim `SUM`dan qayta hisoblanadi (qayta ochish ham).
+- **Zakot hisobi** — `total × 2.5%`, yil bo'yicha upsert (`ON CONFLICT (year)`), status `paid_uzs` vs `zakat_amount_uzs` dan avtomatik.
+
+---
+
+## Yakuniy xulosa (4 bosqich, ~40 fayl)
+
+Audit ERP'ning barcha asosiy modullarini qamradi: auth, savdo, kassa, public, xodimlar, oylik, rasxod, MCP OAuth, yuk/landed-cost, inventar, AI, anomaliya, kredit/gap/zakot. **Kod arxitekturasi juda yuqori darajada** — tranzaksiyalar, `FOR UPDATE` qulflar, WAC, atomik kassa juftliklari, XSS himoyasi, PKCE OAuth, keng test qamrovi va faol threat-model jarayoni.
+
+Topilgan 16 ta amaliy kamchilik **ikki aniq toifaga** tushadi:
+
+1. **Idempotency bo'shliqlari** (topilma 3, 13, 15, 18) — bitta umumiy `idempotency_key` naqshi bilan yopiladi. **Eng ko'p pul-ta'sirli guruh.**
+2. **Konfiguratsiya/ishonchlilik/xavfsizlik** (topilma 1, 2, 12) — savdo rate-limiter IP xatosi, production JWT_SECRET, OAuth PIN brute-force yuzasi. **Eng tez tuzatiladigan, eng katta ta'sirli guruh.**
+
+Qolgan mayda topilmalar (5–9, 14, 16) — QR tasodifiylik, xotira tozalash, sana validatsiya, log maxfiyligi, hujjat nomuvofiqliklari va dizayn izohlari.
+
+**Tavsiya:** avval 1, 2, 12 (bir necha soatlik ish, katta ta'sir), keyin idempotency guruhi (3/13/15/18 — bitta migratsiya + umumiy helper), so'ng qolganlari.
